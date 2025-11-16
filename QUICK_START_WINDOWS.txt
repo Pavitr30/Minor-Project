@@ -1,0 +1,147 @@
+╔════════════════════════════════════════════════════════════════╗
+║     QUICK START GUIDE - WINDOWS DOCKER & STEGANOGRAPHY        ║
+╚════════════════════════════════════════════════════════════════╝
+
+┌────────────────────────────────────────────────────────────────┐
+│ METHOD 1: USING BATCH SCRIPTS (EASIEST)                        │
+└────────────────────────────────────────────────────────────────┘
+
+  📁 In your project folder, you'll find these files:
+  
+  ✅ start-project.bat     - Double-click to start everything
+  ✅ stop-project.bat       - Double-click to stop the project
+  ✅ restart-project.bat    - Double-click to restart with updates
+  ✅ check-status.bat       - Double-click to check if running
+
+  Just double-click the .bat file you need!
+
+
+┌────────────────────────────────────────────────────────────────┐
+│ METHOD 2: USING COMMAND LINE (MANUAL)                         │
+└────────────────────────────────────────────────────────────────┘
+
+  STEP 1: Start Docker Desktop
+  ─────────────────────────────
+  1. Press Windows Key
+  2. Type "Docker Desktop"
+  3. Click to open
+  4. Wait 30-60 seconds for it to start
+  5. Check system tray (bottom-right) for Docker icon
+
+  STEP 2: Open PowerShell
+  ────────────────────────
+  1. Press Windows Key + R
+  2. Type: powershell
+  3. Press Enter
+
+  STEP 3: Navigate to Project
+  ───────────────────────────
+  cd D:\MinorProject\Minor-Project
+
+  STEP 4: Start Project
+  ─────────────────────
+  docker-compose up -d
+
+  STEP 5: Check Status
+  ────────────────────
+  docker-compose ps
+
+  STEP 6: Open Browser
+  ───────────────────
+  Go to: http://localhost:3000
+
+
+┌────────────────────────────────────────────────────────────────┐
+│ STOPPING THE PROJECT                                           │
+└────────────────────────────────────────────────────────────────┘
+
+  Option 1: Double-click stop-project.bat
+
+  Option 2: In PowerShell:
+  ────────────────────────
+  cd D:\MinorProject\Minor-Project
+  docker-compose down
+
+
+┌────────────────────────────────────────────────────────────────┐
+│ STOPPING DOCKER DESKTOP                                         │
+└────────────────────────────────────────────────────────────────┘
+
+  1. Find Docker icon in system tray (bottom-right)
+  2. Right-click the Docker whale icon
+  3. Click "Quit Docker Desktop"
+  4. Click "Quit" to confirm
+
+
+┌────────────────────────────────────────────────────────────────┐
+│ USEFUL COMMANDS                                                │
+└────────────────────────────────────────────────────────────────┘
+
+  Check if Docker is running:
+  ───────────────────────────
+  docker --version
+
+  View running containers:
+  ───────────────────────
+  docker-compose ps
+
+  View logs:
+  ──────────
+  docker-compose logs
+  docker-compose logs -f    (follow logs)
+
+  Restart containers:
+  ───────────────────
+  docker-compose restart
+
+  Rebuild after code changes:
+  ───────────────────────────
+  docker-compose up --build -d
+
+
+┌────────────────────────────────────────────────────────────────┐
+│ TROUBLESHOOTING                                                │
+└────────────────────────────────────────────────────────────────┘
+
+  Problem: "Docker daemon is not running"
+  Solution: Start Docker Desktop and wait 1-2 minutes
+
+  Problem: "Port already in use"
+  Solution: Stop other applications using ports 3000 or 5000
+
+  Problem: Can't access http://localhost:3000
+  Solution: 
+    1. Check: docker-compose ps
+    2. Check logs: docker-compose logs
+    3. Make sure Docker Desktop is running
+
+
+┌────────────────────────────────────────────────────────────────┐
+│ QUICK CHECKLIST                                                │
+└────────────────────────────────────────────────────────────────┘
+
+  Starting:
+  ☐ Docker Desktop is running (system tray icon visible)
+  ☐ Opened PowerShell or used start-project.bat
+  ☐ Ran: docker-compose up -d
+  ☐ Checked: docker-compose ps (shows containers running)
+  ☐ Opened: http://localhost:3000 in browser
+
+  Stopping:
+  ☐ Ran: docker-compose down (or stop-project.bat)
+  ☐ Quit Docker Desktop (if not needed)
+
+
+┌────────────────────────────────────────────────────────────────┐
+│ ACCESS POINTS                                                  │
+└────────────────────────────────────────────────────────────────┘
+
+  🌐 Frontend (Web App):  http://localhost:3000
+  🔧 Backend API:         http://localhost:5000
+  ❤️  Health Check:        http://localhost:5000/health
+
+
+╔════════════════════════════════════════════════════════════════╗
+║  For detailed instructions, see: WINDOWS_DOCKER_GUIDE.md       ║
+╚════════════════════════════════════════════════════════════════╝
+

@@ -116,10 +116,21 @@ def decode_txt_data():
             if binary_extract=="111111111111":
                 break
             else:
-                temp+=binary_extract
+                if binary_extract:  # Only add non-empty binary extracts
+                    temp+=binary_extract
+        # Check if we found the delimiter
+        if "111111111111" in temp:
+            # Extract only up to the delimiter
+            delimiter_pos = temp.find("111111111111")
+            temp = temp[:delimiter_pos]
+            break
+    file4.close()
     print("\nEncrypted message presented in code bits:",temp) 
     lengthd = len(temp)
     print("\nLength of encoded bits:- ",lengthd)
+    if not temp:
+        print("\nNo encoded message found in the file.")
+        return
     i=0
     a=0
     b=4
@@ -127,11 +138,17 @@ def decode_txt_data():
     d=12
     final=''
     while i<len(temp):
+        if b > len(temp) or d > len(temp):
+            break
         t3=temp[a:b]
+        if len(t3) < 4:
+            break
+        t4=temp[c:d]
+        if len(t4) < 8:
+            break
         a+=12
         b+=12
         i+=12
-        t4=temp[c:d]
         c+=12
         d+=12
         if(t3=='0110'):
@@ -240,13 +257,25 @@ def decode_img_data(img):
             data_binary += r[-1]  
             data_binary += g[-1]  
             data_binary += b[-1]  
-            total_bytes = [ data_binary[i: i+8] for i in range(0, len(data_binary), 8) ]
-            decoded_data = ""
-            for byte in total_bytes:
-                decoded_data += chr(int(byte, 2))
-                if decoded_data[-5:] == "*^*^*": 
-                    print("\n\nThe Encoded data which was hidden in the Image was :--  ",decoded_data[:-5])
-                    return 
+            # Check every 8 bits if we have enough data
+            if len(data_binary) >= 40:  # At least 5 characters (delimiter is 5 chars)
+                total_bytes = [ data_binary[j: j+8] for j in range(0, len(data_binary), 8) ]
+                decoded_data = ""
+                for byte in total_bytes:
+                    if len(byte) == 8:
+                        try:
+                            decoded_data += chr(int(byte, 2))
+                            if len(decoded_data) >= 5 and decoded_data[-5:] == "*^*^*": 
+                                print("\n\nThe Encoded data which was hidden in the Image was :--  ",decoded_data[:-5])
+                                return
+                        except (ValueError, OverflowError):
+                            # Skip invalid byte sequences (can happen with compressed JPG)
+                            continue
+            # Early exit optimization: if we've processed enough pixels and haven't found delimiter
+            # and data_binary is getting very long, it might be a corrupted file
+            if len(data_binary) > 100000:  # Safety limit to prevent infinite loops
+                break
+    print("\nNo encoded message found in the image or image may be corrupted.") 
 
 
 # In[10]:
@@ -484,7 +513,9 @@ def embed(frame):
                 index_data += 1
             if index_data >= length_data:
                 break
-        return frame
+        if index_data >= length_data:
+            break
+    return frame
 
 
 # In[20]:
@@ -499,16 +530,21 @@ def extract(frame):
             data_binary += r[-1]  
             data_binary += g[-1]  
             data_binary += b[-1]  
-            total_bytes = [ data_binary[i: i+8] for i in range(0, len(data_binary), 8) ]
-            decoded_data = ""
-            for byte in total_bytes:
-                decoded_data += chr(int(byte, 2))
-                if decoded_data[-5:] == "*^*^*": 
-                    for i in range(0,len(decoded_data)-5):
-                        final_decoded_msg += decoded_data[i]
-                    final_decoded_msg = decryption(final_decoded_msg)
-                    print("\n\nThe Encoded data which was hidden in the Video was :--\n",final_decoded_msg)
-                    return 
+            # Check every 8 bits if we have enough data
+            if len(data_binary) >= 40:  # At least 5 characters (delimiter is 5 chars)
+                total_bytes = [ data_binary[j: j+8] for j in range(0, len(data_binary), 8) ]
+                decoded_data = ""
+                for byte in total_bytes:
+                    if len(byte) == 8:
+                        try:
+                            decoded_data += chr(int(byte, 2))
+                            if len(decoded_data) >= 5 and decoded_data[-5:] == "*^*^*": 
+                                final_decoded_msg = decoded_data[:-5]
+                                final_decoded_msg = decryption(final_decoded_msg)
+                                print("\n\nThe Encoded data which was hidden in the Video was :--\n",final_decoded_msg)
+                                return
+                        except (ValueError, OverflowError):
+                            continue 
 
 
 # In[21]:
