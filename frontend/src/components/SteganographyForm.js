@@ -53,11 +53,6 @@ function SteganographyForm() {
       return;
     }
 
-    if (fileType === 'video' && !key) {
-      setError('Key is required for video operations');
-      return;
-    }
-
     setLoading(true);
 
     try {
@@ -113,10 +108,7 @@ function SteganographyForm() {
         });
 
         setResult(`Decrypted message: ${response.data.message}`);
-        // Clear form after successful decryption
-        setTimeout(() => {
-          clearForm();
-        }, 1500);
+        // DO NOT auto-clear after decryption - user should be able to see the result
       }
     } catch (err) {
       if (err.response) {
@@ -215,10 +207,10 @@ function SteganographyForm() {
             </div>
           )}
 
-          {(fileType === 'video' || operation === 'decrypt') && (
+          {(operation === 'decrypt') && (
             <div className="form-group">
               <label htmlFor="key">
-                Encryption Key {fileType === 'video' ? '(Required)' : '(Optional)'}:
+                Encryption Key (Optional - for backward compatibility):
               </label>
               <input
                 type="text"
@@ -226,8 +218,7 @@ function SteganographyForm() {
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
                 className="form-control"
-                placeholder="Enter encryption key"
-                required={fileType === 'video'}
+                placeholder="Enter encryption key if needed"
               />
             </div>
           )}

@@ -5,6 +5,8 @@ import cv2
 import numpy as np
 import wave
 import glob
+import base64
+import string
 from werkzeug.utils import secure_filename
 from Steganography import (
     msgtobinary, KSA, PRGA, preparing_key_array
@@ -68,166 +70,114 @@ def get_file_type(filename):
         return 'text'
     return None
 
+def looks_printable(s, threshold=0.95):
+    """Return True if `s` has mostly printable characters."""
+    if s is None:
+        return False
+    if len(s) == 0:
+        return True
+    printable_count = 0
+    for ch in s:
+        # treat common whitespace as printable
+        if ch in '\r\n\t':
+            printable_count += 1
+        elif ch in string.printable:
+            printable_count += 1
+    return (printable_count / len(s)) >= threshold
+
 # Modified txt_encode to work with file content and return output
 def txt_encode_api(text, cover_text_content, output_filename):
+    """Encode text into cover text using ZWC characters"""
     if not text or not cover_text_content:
         return None
     
-    l = len(text)
-    i = 0
-    add = ''
-    while i < l:
-        t = ord(text[i])
-        if(t >= 32 and t <= 64):
-            t1 = t + 48
-            t2 = t1 ^ 170
-            res = bin(t2)[2:].zfill(8)
-            add += "0011" + res
-        else:
-            t1 = t - 48
-            t2 = t1 ^ 170
-            res = bin(t2)[2:].zfill(8)
-            add += "0110" + res
-        i += 1
-    
-    add += "111111111111"  # Add delimiter
-    res1 = add
-    output_path = os.path.join(OUTPUT_FOLDER, output_filename)
-    
     try:
-        file3 = open(output_path, 'w', encoding='utf-8')
-        words = cover_text_content.split()
+        # Convert text to binary
+        binary = ''.join(format(ord(c), '08b') for c in text)
+        # Add a simple end marker
+        binary += '11111111'  # End marker (all 1s = 255)
         
+        words = cover_text_content.split()
         if len(words) == 0:
             return None
         
-        ZWC = {'00': u'\u200C', '01': u'\u202C', '11': u'\u202D', '10': u'\u200E'}
+        # ZWC character mapping
+        zwc_map = {'00': '\u200C', '01': '\u202C', '10': '\u200E', '11': '\u202D'}
         
-        word_idx = 0
-        bit_idx = 0
+        output_path = os.path.join(OUTPUT_FOLDER, output_filename)
         
-        while word_idx < len(words) and bit_idx < len(res1):
-            word = words[word_idx]
-            HM_SK = ''
+        with open(output_path, 'w', encoding='utf-8') as f:
+            bit_idx = 0
+            word_idx = 0
             
-            # Extract 12 bits (6 ZWC characters) at a time
-            for _ in range(6):
-                if bit_idx + 1 < len(res1):
-                    two_bits = res1[bit_idx:bit_idx+2]
-                    if two_bits in ZWC:
-                        HM_SK += ZWC[two_bits]
-                    bit_idx += 2
-                else:
-                    break
+            while word_idx < len(words) and bit_idx < len(binary):
+                word = words[word_idx]
+                zwc_chars = ''
+                
+                # Encode up to 6 ZWC characters per word (12 bits)
+                for _ in range(6):
+                    if bit_idx + 2 <= len(binary):
+                        two_bits = binary[bit_idx:bit_idx+2]
+                        zwc_chars += zwc_map[two_bits]
+                        bit_idx += 2
+                    else:
+                        break
+                
+                # Write word with embedded ZWC
+                f.write(word + zwc_chars + ' ')
+                word_idx += 1
             
-            # Write word with embedded ZWC characters
-            if HM_SK:
-                file3.write(word + HM_SK)
-            else:
-                file3.write(word)
-            file3.write(" ")
-            word_idx += 1
+            # Write remaining words unchanged
+            while word_idx < len(words):
+                f.write(words[word_idx] + ' ')
+                word_idx += 1
         
-        # Write remaining words as-is
-        while word_idx < len(words):
-            file3.write(words[word_idx])
-            file3.write(" ")
-            word_idx += 1
-        
-        file3.close()
         return output_path
     except Exception as e:
-        # Clean up file if error occurs
-        if os.path.exists(output_path):
-            os.remove(output_path)
+        if 'output_path' in locals() and os.path.exists(output_path):
+            try:
+                os.remove(output_path)
+            except:
+                pass
         return None
 
 # Modified decode_txt_data to work with file content
 def decode_txt_data_api(stego_content):
+    """Decode text from stego content using ZWC characters"""
     if not stego_content or not stego_content.strip():
         return None
-        
-    ZWC_reverse = {u'\u200C': "00", u'\u202C': "01", u'\u202D': "11", u'\u200E': "10"}
-    temp = ''
-    delimiter_found = False
     
-    # Process each word to extract binary data
-    words = stego_content.split()
-    for word in words:
-        binary_extract = ""
-        # Extract ZWC characters from the word
-        for letter in word:
-            if letter in ZWC_reverse:
-                binary_extract += ZWC_reverse[letter]
+    try:
+        # Reverse ZWC mapping
+        zwc_reverse = {'\u200C': '00', '\u202C': '01', '\u200E': '10', '\u202D': '11'}
         
-        # Check if we found the delimiter in this word
-        if binary_extract == "111111111111":
-            delimiter_found = True
-            break
+        # Extract all binary data from ZWC characters
+        binary = ''
+        for char in stego_content:
+            if char in zwc_reverse:
+                binary += zwc_reverse[char]
         
-        # Add extracted binary if not empty
-        if binary_extract:
-            temp += binary_extract
-            # Check if delimiter is now in temp
-            if "111111111111" in temp:
-                delimiter_pos = temp.find("111111111111")
-                temp = temp[:delimiter_pos]
-                delimiter_found = True
-                break
-    
-    if not temp or not delimiter_found:
+        if len(binary) < 8:
+            return None
+        
+        # Decode binary to characters
+        result = ''
+        for i in range(0, len(binary) - 7, 8):  # Process 8 bits at a time
+            byte = binary[i:i+8]
+            if len(byte) == 8:
+                char_val = int(byte, 2)
+                # Check for end marker (255)
+                if char_val == 255:
+                    break
+                # Accept any byte (0-255) and map to chr
+                try:
+                    result += chr(char_val)
+                except:
+                    break
+        
+        return result if result else None
+    except Exception as e:
         return None
-    
-    # Decode the binary data
-    i = 0
-    a = 0
-    b = 4
-    c = 4
-    d = 12
-    final = ''
-    
-    while i < len(temp):
-        # Check bounds
-        if b > len(temp) or d > len(temp):
-            break
-        
-        t3 = temp[a:b]
-        if len(t3) < 4:
-            break
-        
-        t4 = temp[c:d]
-        if len(t4) < 8:
-            break
-        
-        # Decode based on prefix
-        if t3 == '0110':
-            try:
-                decimal_data = BinaryToDecimal(t4)
-                result_char = chr((decimal_data ^ 170) + 48)
-                final += result_char
-            except (ValueError, OverflowError):
-                # Invalid character, but continue processing
-                break
-        elif t3 == '0011':
-            try:
-                decimal_data = BinaryToDecimal(t4)
-                result_char = chr((decimal_data ^ 170) - 48)
-                final += result_char
-            except (ValueError, OverflowError):
-                # Invalid character, but continue processing
-                break
-        else:
-            # Invalid prefix, stop processing
-            break
-        
-        # Move to next segment
-        a += 12
-        b += 12
-        i += 12
-        c += 12
-        d += 12
-    
-    return final if final else None
 
 # Modified encode_img_data to work with file uploads
 def encode_img_data_api(img, data, output_filename):
@@ -309,12 +259,11 @@ def encode_aud_data_api(input_path, data, output_filename):
     j = 0
     for i in range(0, len(result), 1):
         res = bin(frame_bytes[j])[2:].zfill(8)
-        if res[len(res)-4] == result[i]:
-            frame_bytes[j] = (frame_bytes[j] & 253)
-        else:
-            frame_bytes[j] = (frame_bytes[j] & 253) | 2
-            frame_bytes[j] = (frame_bytes[j] & 254) | result[i]
+        # Use a stable LSB approach:
+        frame_bytes[j] = (frame_bytes[j] & 0xFE) | result[i]
         j = j + 1
+        if j >= len(frame_bytes):
+            break
     
     frame_modified = bytes(frame_bytes)
     output_path = os.path.join(OUTPUT_FOLDER, output_filename)
@@ -336,10 +285,7 @@ def decode_aud_data_api(input_path):
     extracted = ""
     for i in range(len(frame_bytes)):
         res = bin(frame_bytes[i])[2:].zfill(8)
-        if res[len(res)-2] == '0':
-            extracted += res[len(res)-4]
-        else:
-            extracted += res[len(res)-1]
+        extracted += res[-1]
         
         # Check every 8 bits if we have enough data
         if len(extracted) >= 40:  # At least 5 characters (delimiter is 5 chars)
@@ -355,88 +301,87 @@ def decode_aud_data_api(input_path):
     return None
 
 # Modified embed function to work with API
-def embed_api(frame, data, key):
-    data = encryption_api(data, key)
-    if (len(data) == 0):
-        raise ValueError('Data entered to be encoded is empty')
+def embed_api(frame, data, key=None):
+    """Embed plaintext message in frame LSB"""
+    if not data or len(data) == 0:
+        raise ValueError('Data to encode is empty')
     
-    data += '*^*^*'
-    binary_data = msgtobinary(data)
-    length_data = len(binary_data)
-    index_data = 0
-    
-    # Make a copy of the frame to avoid modifying the original
-    frame_copy = frame.copy()
-    
-    for i in frame_copy:
-        for pixel in i:
-            r, g, b = msgtobinary(pixel)
-            if index_data < length_data:
-                pixel[0] = int(r[:-1] + binary_data[index_data], 2)
-                index_data += 1
-            if index_data < length_data:
-                pixel[1] = int(g[:-1] + binary_data[index_data], 2)
-                index_data += 1
-            if index_data < length_data:
-                pixel[2] = int(b[:-1] + binary_data[index_data], 2)
-                index_data += 1
-            if index_data >= length_data:
+    try:
+        # Convert text to binary with end marker
+        binary = ''.join(format(ord(c), '08b') for c in data)
+        binary += '11111111'  # End marker (255)
+        
+        # Make a copy of the frame
+        frame_copy = frame.copy().astype(np.uint8)
+        
+        bit_idx = 0
+        for row in frame_copy:
+            for pixel in row:
+                if bit_idx < len(binary):
+                    # Embed in B channel LSB
+                    pixel[0] = (pixel[0] & 0xFE) | int(binary[bit_idx])
+                    bit_idx += 1
+                if bit_idx < len(binary):
+                    # Embed in G channel LSB
+                    pixel[1] = (pixel[1] & 0xFE) | int(binary[bit_idx])
+                    bit_idx += 1
+                if bit_idx < len(binary):
+                    # Embed in R channel LSB
+                    pixel[2] = (pixel[2] & 0xFE) | int(binary[bit_idx])
+                    bit_idx += 1
+                if bit_idx >= len(binary):
+                    break
+            if bit_idx >= len(binary):
                 break
-        if index_data >= length_data:
-            break
-    return frame_copy
+        
+        return frame_copy
+    except Exception as e:
+        raise ValueError(f'Embedding failed: {str(e)}')
 
 # Modified extract function to return message
-def extract_api(frame, key):
+def extract_api(frame, key=None):
+    """Extract plaintext message from frame LSB"""
     if frame is None:
         return None
     
     try:
-        # Ensure frame has proper shape
         if not isinstance(frame, np.ndarray):
             return None
-        if len(frame.shape) < 2:
+        if len(frame.shape) != 3 or frame.shape[2] < 3:
             return None
         
-        # Handle both 3-channel and 4-channel (BGRA) frames
-        if len(frame.shape) == 3 and frame.shape[2] >= 3:
-            pass  # Valid frame
-        else:
-            return None
-        
-        data_binary = ""
-        for i in frame:
-            for pixel in i:
-                r, g, b = msgtobinary(pixel)
-                data_binary += r[-1]
-                data_binary += g[-1]
-                data_binary += b[-1]
-                # Check every 8 bits if we have enough data
-                if len(data_binary) >= 40:  # At least 5 characters (delimiter is 5 chars)
-                    total_bytes = [data_binary[j: j+8] for j in range(0, len(data_binary), 8)]
-                    decoded_data = ""
-                    for byte in total_bytes:
-                        if len(byte) == 8:
-                            try:
-                                decoded_data += chr(int(byte, 2))
-                                if len(decoded_data) >= 5 and decoded_data[-5:] == "*^*^*":
-                                    final_decoded_msg = decoded_data[:-5]
-                                    try:
-                                        if key and len(key.strip()) > 0:
-                                            final_decoded_msg = decryption_api(final_decoded_msg, key)
-                                        if final_decoded_msg and len(final_decoded_msg) > 0:
-                                            return final_decoded_msg
-                                        else:
-                                            return None
-                                    except Exception as e:
-                                        # Decryption failed, might be wrong key or corrupted data
-                                        return None
-                            except (ValueError, OverflowError):
-                                continue
-                # Safety limit to prevent infinite loops
-                if len(data_binary) > 100000:
+        # Extract LSBs from all pixels
+        bits = ''
+        for row in frame:
+            for pixel in row:
+                # Extract LSB from each channel (B, G, R)
+                bits += str(pixel[0] & 1)
+                bits += str(pixel[1] & 1)
+                bits += str(pixel[2] & 1)
+                
+                if len(bits) > 100000:  # Safety limit
                     break
-        return None
+            if len(bits) > 100000:
+                break
+        
+        if len(bits) < 40:  # Minimum 5 bytes
+            return None
+        
+        # Convert bits to characters
+        message = ''
+        for i in range(0, len(bits) - 7, 8):
+            byte = bits[i:i+8]
+            if len(byte) == 8:
+                try:
+                    val = int(byte, 2)
+                    # End marker
+                    if val == 255:
+                        break
+                    message += chr(val)
+                except:
+                    break
+        
+        return message if message else None
     except Exception as e:
         return None
 
@@ -449,7 +394,7 @@ def encryption_api(plaintext, key):
     cipher = keystream ^ plaintext
     ctext = ''
     for c in cipher:
-        ctext = ctext + chr(c)
+        ctext = ctext + chr(int(c))
     return ctext
 
 # Modified decryption to accept key as parameter
@@ -461,7 +406,7 @@ def decryption_api(ciphertext, key):
     decoded = keystream ^ ciphertext
     dtext = ''
     for c in decoded:
-        dtext = dtext + chr(c)
+        dtext = dtext + chr(int(c))
     return dtext
 
 @app.route('/encrypt', methods=['POST'])
@@ -495,7 +440,26 @@ def encrypt():
             output_filename = 'stego_' + base_name + '.png'
         else:
             output_filename = 'stego_' + filename
-        
+
+        # If key provided, encrypt the message BEFORE embedding
+        # Note: encryption_api returns a str where each character's ord is 0-255
+        message_for_embedding = message
+        if key:
+            try:
+                cipher_text = encryption_api(message, key)  # str of 0..255 codepoints
+            except Exception as e:
+                return jsonify({'error': f'Encryption failed: {str(e)}'}), 500
+
+            # For text cover files, base64-encode the ciphertext so embedding in a text file
+            # stays ASCII-safe. For binary containers (image/audio/video), we embed raw ciphertext.
+            if file_type == 'text':
+                # Convert cipher_text (str codepoints) to bytes then base64
+                cipher_bytes = bytes([ord(c) for c in cipher_text])
+                message_for_embedding = base64.b64encode(cipher_bytes).decode('ascii')
+            else:
+                # Use the raw ciphertext string (which may contain non-printable characters)
+                message_for_embedding = cipher_text
+
         if file_type == 'image':
             img = cv2.imread(input_path, cv2.IMREAD_COLOR)
             if img is None:
@@ -503,14 +467,12 @@ def encrypt():
             # Ensure image has 3 channels (BGR)
             if len(img.shape) != 3 or img.shape[2] != 3:
                 return jsonify({'error': 'Image must have 3 color channels (BGR). Grayscale or other formats are not supported.'}), 400
-            output_path = encode_img_data_api(img, message, output_filename)
+            output_path = encode_img_data_api(img, message_for_embedding, output_filename)
         
         elif file_type == 'audio':
-            output_path = encode_aud_data_api(input_path, message, output_filename)
+            output_path = encode_aud_data_api(input_path, message_for_embedding, output_filename)
         
         elif file_type == 'video':
-            if not key:
-                return jsonify({'error': 'Key required for video encryption'}), 400
             cap = cv2.VideoCapture(input_path)
             if not cap.isOpened():
                 return jsonify({'error': 'Could not open video file'}), 400
@@ -520,9 +482,7 @@ def encrypt():
             fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
             
             # Try different codecs - use H264 if available, fallback to mp4v
-            # H264 is better for preserving quality
             fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-            # Try H264 first (better quality preservation)
             try:
                 test_path = os.path.join(OUTPUT_FOLDER, 'test_codec.mp4')
                 test_writer = cv2.VideoWriter(test_path, cv2.VideoWriter_fourcc(*'H264'), fps, (frame_width, frame_height))
@@ -551,8 +511,8 @@ def encrypt():
                 if frame is None:
                     continue
                 if frame_number == 1:
-                    # Embed data in first frame
-                    modified_frame = embed_api(frame, message, key)
+                    # Embed data in first frame (use message_for_embedding)
+                    modified_frame = embed_api(frame, message_for_embedding)
                     out.write(modified_frame)
                 else:
                     out.write(frame)
@@ -569,25 +529,26 @@ def encrypt():
             if not cover_text.strip():
                 return jsonify({'error': 'Cover text file is empty'}), 400
             
-            # Validate message length - check against word count
-            # Each character needs 12 bits, and each word can hold 12 bits (6 ZWC characters)
+            # If encryption was used and we used base64 for message_for_embedding, its length changed.
+            # Recompute capacity based on cover words and message_for_embedding length:
             word_count = len(cover_text.split())
-            # Maximum characters = word_count (each word can encode 1 character)
-            max_chars = word_count
-            if len(message) > max_chars:
+            total_bits = word_count * 12
+            # Reserve 12 bits for delimiter
+            available_bits = total_bits - 12
+            max_chars = available_bits // 8
+            if len(message_for_embedding) > max_chars:
                 return jsonify({'error': f'Message too long. Maximum {max_chars} characters allowed for this cover file (has {word_count} words).'}), 400
             
-            output_path = txt_encode_api(message, cover_text, output_filename)
+            output_path = txt_encode_api(message_for_embedding, cover_text, output_filename)
             if output_path is None:
                 return jsonify({'error': 'Text encoding failed. Please check your input and try again.'}), 500
         
         else:
             return jsonify({'error': 'Unsupported file type'}), 400
         
-        # Clear input files immediately
+        # Clear input files immediately (we keep outputs until after response)
         clear_cache(clear_outputs=False)
         
-        # Clear output files after response is sent
         @after_this_request
         def clear_output_cache(response):
             try:
@@ -596,7 +557,6 @@ def encrypt():
                 pass
             return response
         
-        # Send file
         return send_file(output_path, as_attachment=True, download_name=output_filename)
     
     except Exception as e:
@@ -626,16 +586,11 @@ def decrypt():
         message = None
         
         if file_type == 'image':
-            # Read image with unchanged flag to preserve all channels
-            # For JPG files, we need to handle lossy compression - if file was saved as PNG
-            # but has .jpg extension, it should still work. However, true JPG compression
-            # will destroy LSB data, so we try to read it anyway.
             img = cv2.imread(input_path, cv2.IMREAD_COLOR)
             if img is None:
                 return jsonify({'error': 'Invalid image file or file could not be read'}), 400
             message = decode_img_data_api(img)
             if message is None:
-                # Check if it's a JPG file - JPG compression destroys LSB data
                 ext = filename.rsplit('.', 1)[1].lower() if '.' in filename else ''
                 if ext in ['jpg', 'jpeg']:
                     return jsonify({'error': 'JPG/JPEG files use lossy compression which destroys steganographic data. Please use the PNG version of the stego file (files are saved as PNG during encryption).'}), 400
@@ -644,15 +599,12 @@ def decrypt():
             message = decode_aud_data_api(input_path)
         
         elif file_type == 'video':
-            if not key:
-                return jsonify({'error': 'Key required for video decryption'}), 400
             cap = cv2.VideoCapture(input_path)
             if not cap.isOpened():
                 return jsonify({'error': 'Could not open video file'}), 400
             
             frame_number = 0
             message = None
-            # Check first few frames (message is embedded in first frame, but check up to 10 frames for safety)
             max_frames_to_check = 10
             while(cap.isOpened() and frame_number < max_frames_to_check):
                 frame_number += 1
@@ -661,21 +613,18 @@ def decrypt():
                     break
                 if frame is None:
                     continue
-                # Ensure frame has correct shape
                 if len(frame.shape) != 3 or frame.shape[2] != 3:
                     continue
-                # Try to extract message from this frame
                 try:
-                    message = extract_api(frame, key)
+                    message = extract_api(frame)
                     if message is not None and len(message) > 0:
                         break
-                except Exception as e:
-                    # Continue to next frame if extraction fails
+                except Exception:
                     continue
             cap.release()
             
             if message is None or len(message) == 0:
-                return jsonify({'error': 'No message found in video. Make sure you used the correct encryption key and the video file is a valid stego file.'}), 404
+                return jsonify({'error': 'No message found in video. Make sure the video file is a valid stego file.'}), 404
         
         elif file_type == 'text':
             try:
@@ -696,10 +645,52 @@ def decrypt():
         
         if message is None:
             return jsonify({'error': 'No message found in file'}), 404
-        
-        # Clear cache after successful decryption
-        clear_cache()
-        return jsonify({'message': message})
+
+        # If a key was provided, attempt decryption
+        final_plain = None
+        raw_extracted = message  # keep original extracted content (may be base64 for text case)
+        try:
+            if key:
+                if file_type == 'text':
+                    # message is base64-encoded ciphertext when encryption was used
+                    try:
+                        cipher_bytes = base64.b64decode(message)
+                    except Exception as e:
+                        # cannot base64-decode -> likely the message was not encrypted with key previously
+                        return jsonify({'error': 'Failed to base64-decode stego text content for decryption. Perhaps the file was not encrypted with a key or it is corrupted.'}), 400
+                    # Convert bytes to str with codepoints 0..255 to pass to decryption_api
+                    cipher_str = ''.join(chr(b) for b in cipher_bytes)
+                    final_plain = decryption_api(cipher_str, key)
+                else:
+                    # image/audio/video: message is the raw ciphertext string (chr bytes)
+                    final_plain = decryption_api(message, key)
+            else:
+                final_plain = message
+        except Exception as e:
+            # If decryption fails, return raw extracted data encoded safely
+            raw_b64 = base64.b64encode(bytes([ord(c) for c in raw_extracted])).decode('ascii')
+            clear_cache()
+            return jsonify({
+                'error': 'Decryption attempted but failed.',
+                'raw_extracted_base64': raw_b64
+            }), 200
+
+        # If final_plain contains mostly printable characters, return it.
+        if final_plain is None:
+            clear_cache()
+            return jsonify({'error': 'No message found after processing'}), 404
+
+        if looks_printable(final_plain):
+            clear_cache()
+            return jsonify({'message': final_plain})
+        else:
+            # Not printable: return base64 of final_plain so client can decode safely
+            final_b64 = base64.b64encode(bytes([ord(c) for c in final_plain])).decode('ascii')
+            clear_cache()
+            return jsonify({
+                'message_base64': final_b64,
+                'note': 'Decrypted payload contains non-printable bytes. base64-decode message_base64 to retrieve raw bytes.'
+            }), 200
     
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -710,4 +701,3 @@ def health():
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000, debug=True)
-
